@@ -23,7 +23,7 @@ def print_banner():
         Panel.fit(
             "[bold cyan]Multi-Agent Investment Advisor[/bold cyan]\n"
             "[dim]Powered by specialist agents for Stocks, Gold, Silver & Crypto[/dim]\n"
-            "[dim]LLM Analysis via Google Gemini[/dim]",
+            "[dim]LLM Analysis via Perplexity Sonar[/dim]",
             border_style="cyan",
         )
     )

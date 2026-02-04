@@ -3,7 +3,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "AIzaSyDdCQ7uCdq0uLbZ7JyrrdkHznwdEggHXNs")
+PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 
 # Default stock tickers mapped by sector (BSE/NSE)
 SECTOR_STOCKS = {

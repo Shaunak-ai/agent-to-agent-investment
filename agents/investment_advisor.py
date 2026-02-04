@@ -1,9 +1,9 @@
 """Investment Advisor - Orchestrator agent that coordinates all specialist agents
-and uses an LLM to produce investment recommendations."""
+and uses Perplexity Sonar LLM to produce investment recommendations."""
 
 import json
-from google import genai
-from config import GEMINI_API_KEY
+from openai import OpenAI
+from config import PERPLEXITY_API_KEY
 from agents.stock_agent import StockAgent
 from agents.gold_agent import GoldAgent
 from agents.silver_agent import SilverAgent
@@ -11,10 +11,11 @@ from agents.crypto_agent import CryptoAgent
 
 
 class InvestmentAdvisor:
-    """Master agent that orchestrates specialist agents and uses Gemini LLM
+    """Master agent that orchestrates specialist agents and uses Perplexity Sonar
     to analyze market data and produce diversified investment advice."""
 
-    MODEL = "gemini-2.0-flash"
+    MODEL = "sonar-pro"
+    BASE_URL = "https://api.perplexity.ai"
 
     def __init__(self):
         self.name = "InvestmentAdvisor"
@@ -23,13 +24,30 @@ class InvestmentAdvisor:
         self.silver_agent = SilverAgent()
         self.crypto_agent = CryptoAgent()
 
-        if not GEMINI_API_KEY:
+        if not PERPLEXITY_API_KEY:
             raise ValueError(
-                "GEMINI_API_KEY not set. "
-                "Get a free key at https://aistudio.google.com/apikey "
+                "PERPLEXITY_API_KEY not set. "
+                "Get your key at https://www.perplexity.ai/settings/api "
                 "and add it to your .env file."
             )
-        self.client = genai.Client(api_key=GEMINI_API_KEY)
+        self.client = OpenAI(
+            api_key=PERPLEXITY_API_KEY,
+            base_url=self.BASE_URL,
+        )
+
+    def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
+        """Send a request to Perplexity Sonar and return the response text."""
+        try:
+            response = self.client.chat.completions.create(
+                model=self.MODEL,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            )
+            return response.choices[0].message.content
+        except Exception as e:
+            return f"Error generating response: {e}"
 
     def _collect_market_data(self, sectors: list[str] | None = None, verbose: bool = True) -> dict:
         """Run all specialist agents and collect their data.
@@ -58,9 +76,12 @@ class InvestmentAdvisor:
 
         return results
 
-    def _build_prompt(self, amount: float, strategy: list[str], market_data: dict) -> str:
-        """Build the LLM prompt with market data and user preferences."""
+    def _build_prompt(self, amount: float, strategy: list[str], market_data: dict) -> tuple[str, str]:
+        """Build the LLM prompt with market data and user preferences.
 
+        Returns:
+            Tuple of (system_prompt, user_prompt).
+        """
         # Collect all summaries
         summaries = []
         for key in ["stocks", "gold", "silver", "crypto"]:
@@ -75,17 +96,23 @@ class InvestmentAdvisor:
             agent_result = market_data.get(key, {})
             raw_data[key] = agent_result.get("data", {})
 
-        prompt = f"""You are an expert investment advisor for the Indian market.
-A user wants to invest INR {amount:,.0f} with interest in the following sectors/domains: {', '.join(strategy)}.
+        system_prompt = (
+            "You are an expert investment advisor for the Indian market. "
+            "You analyze live market data and provide diversified portfolio recommendations "
+            "across stocks (BSE/NSE), gold, silver, and cryptocurrency. "
+            "Always use INR values and recommend consulting a SEBI-registered advisor."
+        )
 
-Below is the LIVE market data collected from multiple specialist agents:
+        user_prompt = f"""I want to invest INR {amount:,.0f} with interest in: {', '.join(strategy)}.
+
+Below is LIVE market data collected from specialist agents:
 
 {combined_summary}
 
 RAW DATA (JSON) for deeper analysis:
 {json.dumps(raw_data, indent=2, default=str)}
 
-Based on this real-time data, provide a comprehensive investment recommendation:
+Provide a comprehensive investment recommendation:
 
 1. **Portfolio Allocation**: Suggest what percentage of INR {amount:,.0f} to allocate to:
    - Stocks (specify which ones and why)
@@ -93,7 +120,7 @@ Based on this real-time data, provide a comprehensive investment recommendation:
    - Silver (physical/ETF)
    - Cryptocurrency (specify which ones and why)
 
-2. **Reasoning**: For each allocation, explain WHY based on the current market data:
+2. **Reasoning**: For each allocation, explain WHY based on current market data:
    - Current price trends (daily/monthly changes)
    - Valuations (PE ratios for stocks)
    - Momentum indicators
@@ -105,11 +132,9 @@ Based on this real-time data, provide a comprehensive investment recommendation:
 
 5. **Important Caveats**: Mention any risks or disclaimers.
 
-Format your response clearly with sections and bullet points.
-Use INR values throughout. Be specific with stock names and amounts.
-Remember: This is for educational purposes. Always recommend consulting a SEBI-registered advisor."""
+Format clearly with sections and bullet points. Be specific with stock names and amounts."""
 
-        return prompt
+        return system_prompt, user_prompt
 
     def advise(self, amount: float, strategy: list[str], verbose: bool = True) -> str:
         """Generate investment advice based on live market data.
@@ -131,18 +156,11 @@ Remember: This is for educational purposes. Always recommend consulting a SEBI-r
         market_data = self._collect_market_data(sectors=strategy, verbose=verbose)
 
         if verbose:
-            print("\n  Sending data to AI advisor for analysis...\n")
+            print("\n  Sending data to Perplexity Sonar for analysis...\n")
 
         # Step 2: Build prompt and query LLM
-        prompt = self._build_prompt(amount, strategy, market_data)
-
-        try:
-            response = self.client.models.generate_content(
-                model=self.MODEL, contents=prompt
-            )
-            return response.text
-        except Exception as e:
-            return f"Error generating advice: {e}"
+        system_prompt, user_prompt = self._build_prompt(amount, strategy, market_data)
+        return self._call_llm(system_prompt, user_prompt)
 
     def chat(self, user_query: str, amount: float, strategy: list[str], verbose: bool = True) -> str:
         """Handle a free-form user question with market context.
@@ -168,27 +186,22 @@ Remember: This is for educational purposes. Always recommend consulting a SEBI-r
 
         combined_summary = "\n\n".join(summaries)
 
-        prompt = f"""You are an expert investment advisor for the Indian market.
+        system_prompt = (
+            "You are an expert investment advisor for the Indian market. "
+            "Answer questions using the provided live market data. "
+            "Use INR values. Be specific. "
+            "This is for educational purposes only — recommend consulting a SEBI-registered advisor."
+        )
 
-The user has INR {amount:,.0f} to invest and is interested in: {', '.join(strategy)}.
+        user_prompt = f"""I have INR {amount:,.0f} to invest and am interested in: {', '.join(strategy)}.
 
 Here is the latest live market data:
 
 {combined_summary}
 
-The user asks: "{user_query}"
-
-Provide a detailed, data-driven answer using the market data above.
-Use INR values. Be specific with recommendations.
-Disclaimer: This is for educational purposes only. Recommend consulting a SEBI-registered advisor."""
+My question: {user_query}"""
 
         if verbose:
             print("  Generating response...\n")
 
-        try:
-            response = self.client.models.generate_content(
-                model=self.MODEL, contents=prompt
-            )
-            return response.text
-        except Exception as e:
-            return f"Error generating response: {e}"
+        return self._call_llm(system_prompt, user_prompt)
